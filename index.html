@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>VokabelTrainer</title>
+  <meta name="theme-color" content="#4f6df5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Vokabeln">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="back" class="icon-btn" aria-label="Zurück" hidden>‹</button>
+    <h1 id="title">VokabelTrainer</h1>
+    <div class="topbar-stats">
+      <span title="Sterne">⭐ <b id="stars">0</b></span>
+      <span title="Tage am Stück">🔥 <b id="streak">0</b></span>
+    </div>
+  </header>
+  <main id="view"></main>
+  <canvas id="confetti" aria-hidden="true"></canvas>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="storage.js"></script>
+  <script src="scheduler.js"></script>
+  <script src="speech.js"></script>
+  <script src="translate.js"></script>
+  <script src="ocr.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
