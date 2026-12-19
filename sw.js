@@ -1,9 +1,9 @@
 // Service Worker: hält die App offline verfügbar.
 // Bei jeder Änderung an den Dateien die Versionsnummer erhöhen, damit das iPad die neue Version lädt.
-const CACHE = 'vokabeltrainer-v9';
+const CACHE = 'vokabeltrainer-v11';
 const FILES = [
   './', 'index.html', 'style.css', 'config.js', 'storage.js', 'scheduler.js',
-  'speech.js', 'translate.js', 'ocr.js', 'app.js', 'manifest.webmanifest',
+  'speech.js', 'translate.js', 'ocr.js', 'whisper.js', 'whisper-worker.js', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -13,7 +13,8 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    // Nur eigene alte Caches löschen, nicht den Cache der Spracherkennung (transformers-cache)
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('vokabeltrainer-') && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

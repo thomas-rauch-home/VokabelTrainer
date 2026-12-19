@@ -30,22 +30,35 @@
 
   // Antworten vergleichen. Liefert 'right', 'almost' (nur Akzente/Großschreibung falsch) oder 'wrong'.
   const stripAccents = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const norm = s => String(s).toLowerCase()
+  const normCase = s => String(s)
     .replace(/[’`´]/g, "'")
     .replace(/\(.*?\)/g, ' ')
     .replace(/[.,!?;:"«»]/g, ' ')
     .replace(/\s+/g, ' ').trim();
-  const variants = answer => String(answer).split(/[,;/]/).map(norm).filter(Boolean);
-  const optionalPrefix = s => s.replace(/^(to|the|a|an|le|la|les|l'|un|une|des|der|die|das|ein|eine) ?/, '');
+  const norm = s => normCase(s).toLowerCase();
+  const variants = (answer, f = norm) => String(answer).split(/[,;/]/).map(f).filter(Boolean).concat(f(answer));
+  const PREFIX = /^(to|the|a|an|le|la|les|l'|un|une|des|der|die|das|ein|eine) ?/i;
+  const optionalPrefix = s => s.replace(PREFIX, '');
 
-  function compare(input, answer) {
-    const i = norm(input);
-    if (!i) return 'wrong';
-    const vs = variants(answer).concat(norm(answer));
-    if (vs.includes(i)) return 'right';
-    if (vs.some(v => optionalPrefix(v) === optionalPrefix(i))) return 'right';
-    const ia = stripAccents(optionalPrefix(i));
-    if (vs.some(v => stripAccents(optionalPrefix(v)) === ia)) return 'almost';
+  // Antworten vergleichen. Liefert
+  //  'right'  – richtig
+  //  'almost' – nur Akzente falsch (zählt als richtig, mit Hinweis)
+  //  'case'   – nur Groß-/Kleinschreibung falsch (zählt als falsch, mit Hinweis)
+  //  'wrong'  – falsch
+  // caseSensitive: beim Eintippen wird auf Groß-/Kleinschreibung geachtet, bei Spracherkennung nicht.
+  function compare(input, answer, caseSensitive = false) {
+    if (!norm(input)) return 'wrong';
+    const match = f => {
+      const i = f(input), vs = variants(answer, f);
+      return vs.includes(i) || vs.some(v => optionalPrefix(v) === optionalPrefix(i));
+    };
+    const loose = s => stripAccents(optionalPrefix(norm(s)));
+    if (match(caseSensitive ? normCase : norm)) return 'right';
+    if (caseSensitive && match(norm)) return 'case';
+    if (variants(answer).some(v => loose(v) === loose(input))) {
+      if (caseSensitive && !variants(answer, normCase).some(v => stripAccents(optionalPrefix(v)) === stripAccents(optionalPrefix(normCase(input))))) return 'case';
+      return 'almost';
+    }
     return 'wrong';
   }
 
@@ -520,8 +533,8 @@
 
   // ---------- Üben ----------
   const MODES = {
-    card: { label: '🃏 Karteikarten', desc: 'Umdrehen und selbst bewerten' },
-    type: { label: '⌨️ Eintippen', desc: 'Lösung schreiben' },
+    card: { label: '🃏 Karteikarten', desc: 'Lösung eintippen oder sagen' },
+    type: { label: '⌨️ Eintippen', desc: 'Lösung nur schreiben' },
     choice: { label: '🔘 Auswahl', desc: 'Aus 4 Antworten wählen' },
     speak: { label: '🎤 Aussprechen', desc: 'Aussprache üben' },
     mix: { label: '🎲 Gemischt', desc: 'Alles durcheinander' },
@@ -564,6 +577,7 @@
   }
 
   function startRound(sub, pool, mode, dir, lesson) {
+    if ((mode === 'speak' || mode === 'mix') && Whisper.supported() && !D().settings.useWebSpeech) Whisper.load().catch(() => {});
     const lang = langOf(sub);
     const round = Scheduler.pickRound(pool);
     const results = [];
@@ -575,7 +589,7 @@
     function next() {
       if (idx >= round.length) return finish();
       const word = round[idx];
-      let m = mode === 'mix' ? shuffle(['card', 'type', 'type', 'choice', ...(Speech.canRecognize(true) ? ['speak'] : [])])[0] : mode;
+      let m = mode === 'mix' ? shuffle(['card', 'type', 'type', 'choice', ...((Whisper.supported() || Speech.canRecognize()) ? ['speak'] : [])])[0] : mode;
       if (m === 'choice' && pool.length < 4) m = 'type';
       let d = dir === 'both' ? (Math.random() < 0.5 ? 'toForeign' : 'toGerman') : dir;
       if (m === 'speak') d = 'toForeign';
@@ -630,33 +644,22 @@
         $('#next').focus();
       }
 
-      if (m === 'card') {
-        area.append(h(`<button class="btn big" id="flip">Umdrehen</button>`));
-        $('#flip').onclick = () => {
-          area.innerHTML = '';
-          area.append(h(`
-            <div class="flipped">
-              <div class="answer">${esc(answer)}</div>
-              <div class="row center">
-                <button class="btn big bad" id="no">Nicht gewusst</button>
-                <button class="btn big ok" id="yes">Gewusst</button>
-              </div>
-            </div>`));
-          if (D().settings.autoSpeak && answerLang !== 'de') Speech.speak(answer, lang.speech);
-          $('#yes').onclick = () => done(true);
-          $('#no').onclick = () => done(false);
-        };
-      }
-
-      if (m === 'type') {
+      // Karteikarte und Eintippen: Die Lösung muss eingegeben werden, bei Karteikarten auch gesprochen.
+      // Nur eine richtige Eingabe bzw. Aussprache zählt als gewusst.
+      if (m === 'card' || m === 'type') {
+        const canSpeak = m === 'card' && Whisper.supported();
         area.append(h(`
           <form id="type-form" class="input-row" autocomplete="off">
-            <input id="type-input" lang="${answerLang}" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Deine Antwort">
+            <input id="type-input" lang="${answerLang}" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${canSpeak ? 'Eintippen oder 🎤 sagen' : 'Deine Antwort'}">
+            ${canSpeak ? '<button type="button" class="btn small" id="say-answer" title="Antwort sagen">🎤</button>' : ''}
             <button class="btn primary" type="submit">Prüfen</button>
           </form>
           ${answerLang === 'fr' ? `<div class="accents">${['é', 'è', 'ê', 'à', 'â', 'ç', 'ô', 'î', 'û', 'ù', 'ë', 'ï', 'œ'].map(c => `<button type="button" class="chip">${c}</button>`).join('')}</div>` : ''}
+          <p class="muted center" id="card-status"></p>
+          ${m === 'card' ? '<p class="center"><button type="button" class="btn link" id="dont-know">Weiß ich nicht – Karte umdrehen</button></p>' : ''}
         `));
         const input = $('#type-input');
+        const status = $('#card-status');
         input.focus();
         area.querySelectorAll('.accents .chip').forEach(c => c.onclick = () => {
           const pos = input.selectionStart ?? input.value.length;
@@ -667,10 +670,48 @@
         $('#type-form').onsubmit = ev => {
           ev.preventDefault();
           if (!input.value.trim()) return;
-          const r = compare(input.value, answer);
-          if (r === 'almost') done(true, 'Fast perfekt! Achte auf die Akzente bzw. die Schreibweise.');
+          const r = compare(input.value, answer, true);
+          if (r === 'almost') done(true, 'Fast perfekt! Achte auf die Akzente.');
+          else if (r === 'case') done(false, `Fast! Achte auf die Groß- und Kleinschreibung. Deine Antwort: „${esc(input.value)}“`);
           else done(r === 'right', r === 'right' ? '' : `Deine Antwort: „${esc(input.value)}“`);
         };
+        if (m === 'card') $('#dont-know').onclick = () => done(false);
+        if (canSpeak) {
+          Whisper.load().catch(() => {});
+          const micBtn = $('#say-answer');
+          let recording = null, tries = 0;
+          micBtn.onclick = async () => {
+            if (recording) { recording.stop(); return; }
+            try {
+              if (window.speechSynthesis) speechSynthesis.cancel();
+              recording = await Whisper.startRecording(4000);
+            } catch (e) { toast('Kein Zugriff aufs Mikrofon.'); return; }
+            micBtn.classList.add('listening');
+            micBtn.textContent = '⏹';
+            status.textContent = Whisper.ready ? 'Sprich jetzt … (⏹ zum Beenden)' : 'Sprich jetzt … Die Spracherkennung wird beim ersten Mal geladen (ca. 80 MB).';
+            const blob = await recording.done;
+            recording = null;
+            micBtn.classList.remove('listening');
+            micBtn.textContent = '⏳';
+            micBtn.disabled = true;
+            status.textContent = 'Ich höre es mir an …';
+            try {
+              const text = await Whisper.transcribe(blob, answerLang === 'de' ? 'german' : lang.whisper);
+              tries++;
+              if (text && compare(text, answer) !== 'wrong') return done(true, `Ich habe „${esc(text)}“ verstanden. Super!`);
+              if (tries < 3) {
+                status.textContent = text ? `Ich habe „${text}“ verstanden. Nochmal sagen oder eintippen! (${tries}/3)` : `Nichts verstanden. Nochmal! (${tries}/3)`;
+                micBtn.textContent = '🎤';
+                micBtn.disabled = false;
+                return;
+              }
+              done(false, text ? `Ich habe „${esc(text)}“ verstanden.` : '');
+            } catch (e) {
+              status.textContent = 'Spracherkennung nicht verfügbar. Bitte eintippen.';
+              micBtn.remove();
+            }
+          };
+        }
       }
 
       if (m === 'choice') {
@@ -751,7 +792,7 @@
         } catch (e) {
           $('#mic').classList.remove('listening');
           $('#mic').disabled = false;
-          if (!Speech.canRecognize(true)) { toast(Speech.explain(e)); return dictation(); }
+          if (!Speech.canRecognize()) { toast(Speech.explain(e)); return Whisper.supported() ? whisperMode() : dictation(); }
           status.textContent = Speech.explain(e);
         }
       };
@@ -847,7 +888,64 @@
       };
     };
 
-    Speech.canRecognize(true) ? tryRecognition() : dictation();
+    // Standard: aufnehmen und mit Whisper direkt auf dem iPad erkennen
+    const whisperMode = () => {
+      area.innerHTML = '';
+      area.append(h(`
+        <div class="center">
+          <button class="btn primary big mic" id="wrec">🎤 Antippen und sprechen</button>
+          <p class="muted" id="w-status">${Whisper.ready ? '' : 'Beim ersten Mal wird die Spracherkennung geladen (ca. 80 MB).'}</p>
+          <button class="btn link" id="hear">Erst anhören 🔊</button>
+          <button class="btn link" id="kbd-instead">Tastatur-Mikrofon nutzen</button>
+          <button class="btn link" id="skip">Weiß ich nicht</button>
+        </div>`));
+      const btn = $('#wrec'), status = $('#w-status');
+      $('#hear').onclick = () => Speech.speak(word.foreign, lang.speech);
+      $('#skip').onclick = () => done(false);
+      $('#kbd-instead').onclick = () => dictation();
+      const showLoad = (l, t) => { if (t && !Whisper.ready) status.textContent = `Lade Spracherkennung … ${Math.round(100 * l / t)} %`; };
+      Whisper.load(showLoad).catch(() => {});
+      let attempts = 0, recording = null;
+      btn.onclick = async () => {
+        if (recording) { recording.stop(); return; }
+        try {
+          if (window.speechSynthesis) speechSynthesis.cancel();
+          recording = await Whisper.startRecording(4000);
+        } catch (e) {
+          toast('Kein Zugriff aufs Mikrofon. Einstellungen → Apps → Safari → Mikrofon.');
+          return dictation();
+        }
+        btn.classList.add('listening');
+        btn.textContent = '⏹ Fertig (antippen)';
+        status.textContent = `Sag das Wort auf ${lang.name} …`;
+        const blob = await recording.done;
+        recording = null;
+        btn.classList.remove('listening');
+        btn.disabled = true;
+        btn.textContent = '⏳ Ich höre es mir an …';
+        try {
+          const text = await Whisper.transcribe(blob, lang.whisper);
+          attempts++;
+          const ok = text && compare(text, word.foreign) !== 'wrong';
+          if (ok) return done(true, `Ich habe „${esc(text)}“ verstanden. Toll ausgesprochen!`);
+          btn.disabled = false;
+          btn.textContent = '🎤 Nochmal versuchen';
+          if (attempts < 3) {
+            status.textContent = text ? `Ich habe „${text}“ verstanden. Versuch es nochmal! (${attempts}/3)` : `Ich habe nichts verstanden. Nochmal! (${attempts}/3)`;
+            return;
+          }
+          done(false, text ? `Ich habe „${esc(text)}“ verstanden.` : '');
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = '🎤 Nochmal versuchen';
+          status.textContent = 'Die Spracherkennung konnte nicht geladen werden (Internet nötig beim ersten Mal). ' + (e.message || '');
+        }
+      };
+    };
+
+    if (D().settings.useWebSpeech && Speech.canRecognize()) tryRecognition();
+    else if (Whisper.supported()) whisperMode();
+    else dictation();
   }
 
   // ---------- Einstellungen ----------
@@ -861,8 +959,11 @@
           <input type="number" id="goal" min="5" max="200" step="5" value="${s.dailyGoal}">
         </label>
         <label class="check"><input type="checkbox" id="auto-speak" ${D().settings.autoSpeak ? 'checked' : ''}> Vokabeln automatisch vorlesen</label>
-        <label class="check"><input type="checkbox" id="use-webspeech" ${D().settings.useWebSpeech ? 'checked' : ''}> Safari-Spracherkennung nutzen (experimentell)</label>
-        <p class="muted small">Aus: Gesprochen wird über das 🎤 der iPad-Tastatur, das klappt immer. An: Die App hört selbst zu. Das funktioniert auf manchen iPads nur beim ersten Mal.</p>
+        <p>Aussprache-Prüfung: Die App nimmt auf und erkennt die Sprache mit Whisper direkt auf dem iPad. Das Modell wird einmalig geladen (ca. 80 MB) und funktioniert danach offline.</p>
+        <button class="btn" id="load-whisper">${Whisper.ready ? '✅ Spracherkennung geladen' : '⬇️ Spracherkennung jetzt laden'}</button>
+        <p class="muted" id="load-whisper-status"></p>
+        <label class="check"><input type="checkbox" id="use-webspeech" ${D().settings.useWebSpeech ? 'checked' : ''}> Stattdessen Safari-Spracherkennung nutzen (experimentell)</label>
+        <p class="muted small">Die Safari-Spracherkennung hört auf manchen iPads nur beim ersten Mal zu (Fehler in iOS). Vokabeln anlegen geht immer über das 🎤 der iPad-Tastatur.</p>
         <button class="btn" id="test-mic">🎤 Spracheingabe testen</button>
         <p class="muted" id="test-mic-result"></p>
       </section>
@@ -895,6 +996,16 @@
         lines.push(`Verstanden: „${heard[0]}“ ✅`);
       } catch (e) { lines.push('❌ ' + Speech.explain(e)); }
       show();
+    };
+    $('#load-whisper').onclick = async () => {
+      const st = $('#load-whisper-status');
+      if (!Whisper.supported()) { st.textContent = 'Auf diesem Gerät nicht möglich (https und Mikrofon nötig).'; return; }
+      st.textContent = 'Lade …';
+      try {
+        await Whisper.load((l, t) => { st.textContent = `Lade … ${Math.round(100 * l / t)} % (${Math.round(l / 1e6)} von ${Math.round(t / 1e6)} MB)`; });
+        st.textContent = 'Fertig. Die Aussprache-Prüfung ist bereit ✅';
+        $('#load-whisper').textContent = '✅ Spracherkennung geladen';
+      } catch (e) { st.textContent = 'Laden fehlgeschlagen: ' + e.message; }
     };
     $('#use-webspeech').onchange = e => { D().settings.useWebSpeech = e.target.checked; Store.save(); };
     $('#goal').onchange = e => { s.dailyGoal = Math.max(1, parseInt(e.target.value, 10) || CONFIG.dailyGoalDefault); Store.save(); toast('Gespeichert'); };

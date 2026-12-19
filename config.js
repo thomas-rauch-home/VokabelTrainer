@@ -1,10 +1,10 @@
 // Zentrale Einstellungen. Hier lassen sich die Gewichte der Abfrage-Priorität nachjustieren.
 const CONFIG = {
-  version: '1.8',
+  version: '1.10',
   // Sprachen, die als Fach angelegt werden können
   languages: {
-    en: { name: 'Englisch', flag: '🇬🇧', speech: 'en-GB' },
-    fr: { name: 'Französisch', flag: '🇫🇷', speech: 'fr-FR' },
+    en: { name: 'Englisch', flag: '🇬🇧', speech: 'en-GB', whisper: 'english' },
+    fr: { name: 'Französisch', flag: '🇫🇷', speech: 'fr-FR', whisper: 'french' },
   },
 
   // Pause (in Tagen) je Karteikasten-Fach. Fach 0 = neu oder zuletzt falsch.
