@@ -1,6 +1,6 @@
 // Zentrale Einstellungen. Hier lassen sich die Gewichte der Abfrage-Priorität nachjustieren.
 const CONFIG = {
-  version: '1.7',
+  version: '1.8',
   // Sprachen, die als Fach angelegt werden können
   languages: {
     en: { name: 'Englisch', flag: '🇬🇧', speech: 'en-GB' },

@@ -284,7 +284,7 @@
       const oldPh = form[field].placeholder;
       form[field].placeholder = '🎤 Ich höre zu … jetzt sprechen';
       try {
-        const heard = await Speech.listen(field === 'de' ? 'de-DE' : lang.speech);
+        const heard = await Speech.listen(field === 'de' ? 'de-DE' : lang.speech, null, false, { text: 'Bitte sprechen', lang: 'de-DE' });
         if (heard.length) {
           form[field].value = heard[0];
           view.querySelector(`[data-translate="${field}"]`).click();
@@ -575,7 +575,7 @@
     function next() {
       if (idx >= round.length) return finish();
       const word = round[idx];
-      let m = mode === 'mix' ? shuffle(['card', 'type', 'type', 'choice', ...(Speech.canRecognize() ? ['speak'] : [])])[0] : mode;
+      let m = mode === 'mix' ? shuffle(['card', 'type', 'type', 'choice', ...(Speech.canRecognize(true) ? ['speak'] : [])])[0] : mode;
       if (m === 'choice' && pool.length < 4) m = 'type';
       let d = dir === 'both' ? (Math.random() < 0.5 ? 'toForeign' : 'toGerman') : dir;
       if (m === 'speak') d = 'toForeign';
@@ -722,18 +722,22 @@
           <button class="btn primary big mic" id="mic">🎤 Antippen und sprechen</button>
           <p class="muted" id="mic-status"></p>
           <button class="btn link" id="hear">Erst anhören 🔊</button>
+          <button class="btn link" id="kbd-instead">Tastatur-Mikrofon nutzen</button>
           <button class="btn link" id="skip">Weiß ich nicht</button>
         </div>`));
       $('#hear').onclick = () => Speech.speak(word.foreign, lang.speech);
       $('#skip').onclick = () => done(false);
+      $('#kbd-instead').onclick = () => dictation();
       let attempts = 0;
       $('#mic').onclick = async () => {
         const status = $('#mic-status');
-        status.textContent = 'Ich höre zu …';
+        status.textContent = `Ich lese das Wort vor. Danach sag es auf ${lang.name}.`;
         $('#mic').classList.add('listening');
+        $('#mic').disabled = true;
         try {
-          const heard = await Speech.listen(lang.speech);
+          const heard = await Speech.listen(lang.speech, msg => { if (msg === 'audiostart') status.textContent = '🎤 Jetzt sprechen!'; }, true, { text: word.de, lang: 'de-DE' });
           $('#mic').classList.remove('listening');
+          $('#mic').disabled = false;
           attempts++;
           const ok = heard.some(t => compare(t, word.foreign) !== 'wrong');
           if (ok) return done(true, `Ich habe „${esc(heard[0])}“ verstanden. Toll ausgesprochen!`);
@@ -746,7 +750,8 @@
           done(false, heard.length ? `Ich habe „${esc(heard[0])}“ verstanden.` : '');
         } catch (e) {
           $('#mic').classList.remove('listening');
-          if (!Speech.canRecognize()) { toast(Speech.explain(e)); return fallback(); }
+          $('#mic').disabled = false;
+          if (!Speech.canRecognize(true)) { toast(Speech.explain(e)); return dictation(); }
           status.textContent = Speech.explain(e);
         }
       };
@@ -842,7 +847,7 @@
       };
     };
 
-    Speech.canRecognize() ? tryRecognition() : dictation();
+    Speech.canRecognize(true) ? tryRecognition() : dictation();
   }
 
   // ---------- Einstellungen ----------
@@ -886,7 +891,7 @@
       const log = msg => { lines.push(((Date.now() - t0) / 1000).toFixed(1) + ' s: ' + msg); show(); };
       log('Modus: ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'Home-Bildschirm-App' : 'Safari-Tab'));
       try {
-        const heard = await Speech.listen('de-DE', log, true);
+        const heard = await Speech.listen('de-DE', log, true, { text: 'Sag etwas', lang: 'de-DE' });
         lines.push(`Verstanden: „${heard[0]}“ ✅`);
       } catch (e) { lines.push('❌ ' + Speech.explain(e)); }
       show();

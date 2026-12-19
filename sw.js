@@ -1,6 +1,6 @@
 // Service Worker: hält die App offline verfügbar.
 // Bei jeder Änderung an den Dateien die Versionsnummer erhöhen, damit das iPad die neue Version lädt.
-const CACHE = 'vokabeltrainer-v8';
+const CACHE = 'vokabeltrainer-v9';
 const FILES = [
   './', 'index.html', 'style.css', 'config.js', 'storage.js', 'scheduler.js',
   'speech.js', 'translate.js', 'ocr.js', 'app.js', 'manifest.webmanifest',
