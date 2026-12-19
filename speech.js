@@ -51,7 +51,7 @@ const Speech = (() => {
   // Hört einmal zu und liefert die erkannten Varianten.
   // Safari auf dem iPad liefert oft keine "fertigen" Ergebnisse. Deshalb werden auch Zwischenergebnisse
   // gesammelt und am Ende das letzte davon genommen.
-  function listen(lang) {
+  function listen(lang, log) {
     return new Promise((resolve, reject) => {
       if (!canRecognize()) return reject(new Error('unsupported'));
       if (synth) synth.cancel(); // laufende Sprachausgabe stört das Mikrofon
@@ -90,7 +90,13 @@ const Speech = (() => {
         else settle(reject, new Error(ev.error || 'error'));
       };
       r.onend = () => { heard.length ? settle(resolve, heard) : settle(reject, new Error('no-speech')); };
-      try { r.start(); } catch (e) { recognitionBroken = true; settle(reject, e); }
+      if (log) ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'end', 'nomatch']
+        .forEach(t => r.addEventListener(t, () => log(t)));
+      if (log) {
+        r.addEventListener('result', ev => { const l = ev.results[ev.results.length - 1]; log('result: „' + (l && l[0] ? l[0].transcript : '') + '“' + (l && l.isFinal ? ' (fertig)' : '')); });
+        r.addEventListener('error', ev => log('error: ' + ev.error + (ev.message ? ' – ' + ev.message : '')));
+      }
+      try { r.start(); } catch (e) { if (log) log('start-Fehler: ' + e.message); recognitionBroken = true; settle(reject, e); }
     });
   }
 

@@ -822,6 +822,7 @@
           <label class="btn">📥 Sicherung laden<input type="file" id="import" accept="application/json,.json" hidden></label>
         </div>
       </section>
+      <p class="center muted small">Version ${CONFIG.version}</p>
       <section class="card">
         <h2>Fächer</h2>
         <ul class="wordlist">
@@ -832,11 +833,16 @@
     $('#test-mic').onclick = async () => {
       const out = $('#test-mic-result');
       if (!Speech.canRecognize()) { out.textContent = Speech.explain(); return; }
-      out.textContent = 'Sag etwas auf Deutsch …';
+      const t0 = Date.now();
+      const lines = ['Sag etwas auf Deutsch …'];
+      const show = () => { out.innerHTML = lines.map(esc).join('<br>'); };
+      const log = msg => { lines.push(((Date.now() - t0) / 1000).toFixed(1) + ' s: ' + msg); show(); };
+      log('Modus: ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'Home-Bildschirm-App' : 'Safari-Tab'));
       try {
-        const heard = await Speech.listen('de-DE');
-        out.textContent = heard.length ? `Verstanden: „${heard[0]}“ ✅` : 'Nichts gehört. Nochmal versuchen?';
-      } catch (e) { out.textContent = Speech.explain(e); }
+        const heard = await Speech.listen('de-DE', log);
+        lines.push(`Verstanden: „${heard[0]}“ ✅`);
+      } catch (e) { lines.push('❌ ' + Speech.explain(e)); }
+      show();
     };
     $('#goal').onchange = e => { s.dailyGoal = Math.max(1, parseInt(e.target.value, 10) || CONFIG.dailyGoalDefault); Store.save(); toast('Gespeichert'); };
     $('#auto-speak').onchange = e => { D().settings.autoSpeak = e.target.checked; Store.save(); };
