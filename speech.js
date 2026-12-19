@@ -48,55 +48,100 @@ const Speech = (() => {
     return 'Spracheingabe hat nicht geklappt (' + (code || 'unbekannt') + '). Nutze das Mikrofon auf der Tastatur.';
   }
 
+  // Safari auf dem iPad hat einen Fehler: Ein zweites Erkennungs-Objekt bekommt oft keinen Ton mehr.
+  // Deshalb gibt es nur EIN Objekt, das immer wieder gestartet wird. Läuft es noch, wird es erst
+  // sauber beendet. Safari liefert außerdem oft nur Zwischenergebnisse, die werden mitgenommen.
+  let rec = null;
+  let active = false;
+  let handlers = {};
+  let currentLog = null;
+
+  function getRec() {
+    if (rec) return rec;
+    rec = new Recognition();
+    rec.interimResults = true;
+    rec.maxAlternatives = 5;
+    rec.continuous = false;
+    const L = msg => currentLog && currentLog(msg);
+    ['audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch'].forEach(t => rec.addEventListener(t, () => L(t)));
+    rec.onstart = () => { active = true; L('start'); handlers.start && handlers.start(); };
+    rec.onend = () => { active = false; L('end'); handlers.end && handlers.end(); };
+    rec.onresult = ev => {
+      const l = ev.results[ev.results.length - 1];
+      L('result: „' + (l && l[0] ? l[0].transcript : '') + '“' + (l && l.isFinal ? ' (fertig)' : ''));
+      handlers.result && handlers.result(ev);
+    };
+    rec.onerror = ev => { L('error: ' + ev.error); handlers.error && handlers.error(ev); };
+    return rec;
+  }
+
+  // Wartet, bis eine noch laufende Erkennung wirklich beendet ist (höchstens 1 s).
+  function idle() {
+    if (!active) return Promise.resolve();
+    return new Promise(res => {
+      const prev = handlers;
+      handlers = { end: () => { prev.end && prev.end(); res(); } };
+      try { rec.abort(); } catch (e) {}
+      setTimeout(() => { active = false; res(); }, 1000);
+    });
+  }
+
   // Hört einmal zu und liefert die erkannten Varianten.
-  // Safari auf dem iPad liefert oft keine "fertigen" Ergebnisse. Deshalb werden auch Zwischenergebnisse
-  // gesammelt und am Ende das letzte davon genommen.
-  function listen(lang, log) {
+  async function listen(lang, log) {
+    if (!canRecognize()) throw new Error('unsupported');
+    if (synth) synth.cancel(); // laufende Sprachausgabe stört das Mikrofon
+    const r = getRec();
+    currentLog = log || null;
+    await idle();
     return new Promise((resolve, reject) => {
-      if (!canRecognize()) return reject(new Error('unsupported'));
-      if (synth) synth.cancel(); // laufende Sprachausgabe stört das Mikrofon
-      const r = new Recognition();
       r.lang = lang;
-      r.interimResults = true;
-      r.maxAlternatives = 5;
-      r.continuous = false;
       let done = false;
       let heard = [];
       let lastActivity = Date.now();
-      const settle = (fn, val) => { if (done) return; done = true; clearInterval(tick); fn(val); };
-      // Nach 1,5 s Stille seit dem letzten erkannten Wort beenden, spätestens nach 10 s.
       const started = Date.now();
+      const settle = (fn, val) => {
+        if (done) return;
+        done = true;
+        clearInterval(tick);
+        handlers = {};
+        if (active) { try { r.stop(); } catch (e) {} }
+        fn(val);
+      };
+      // Nach 1,5 s Stille seit dem letzten erkannten Wort beenden, spätestens nach 10 s.
       const tick = setInterval(() => {
         const now = Date.now();
-        if ((heard.length && now - lastActivity > 1500) || now - started > 10000) {
-          try { r.stop(); } catch (e) {}
-          // Falls danach nichts mehr kommt
-          setTimeout(() => heard.length ? settle(resolve, heard) : settle(reject, new Error(now - started > 10000 ? 'timeout' : 'no-speech')), 1200);
-        }
+        if (heard.length && now - lastActivity > 1500) settle(resolve, heard);
+        else if (now - started > 10000) settle(reject, new Error('no-speech'));
       }, 300);
-      r.onresult = ev => {
-        lastActivity = Date.now();
-        const alts = [];
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          for (const alt of ev.results[i]) if (alt.transcript.trim()) alts.push(alt.transcript.trim());
-        }
-        if (alts.length) heard = alts;
-        const last = ev.results[ev.results.length - 1];
-        if (last && last.isFinal && heard.length) { try { r.stop(); } catch (e) {} settle(resolve, heard); }
+      let sessionStarted = false;
+      handlers = {
+        start: () => { sessionStarted = true; },
+        result: ev => {
+          lastActivity = Date.now();
+          const alts = [];
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            for (const alt of ev.results[i]) if (alt.transcript.trim()) alts.push(alt.transcript.trim());
+          }
+          if (alts.length) heard = alts;
+          const last = ev.results[ev.results.length - 1];
+          if (last && last.isFinal && heard.length) settle(resolve, heard);
+        },
+        error: ev => {
+          if (['service-not-allowed', 'not-allowed', 'audio-capture'].includes(ev.error)) recognitionBroken = true;
+          heard.length ? settle(resolve, heard) : settle(reject, new Error(ev.error || 'error'));
+        },
+        // Ein "end" von der vorherigen Runde ignorieren
+        end: () => { if (!sessionStarted) return; heard.length ? settle(resolve, heard) : settle(reject, new Error('no-speech')); },
       };
-      r.onerror = ev => {
-        if (['service-not-allowed', 'not-allowed', 'audio-capture'].includes(ev.error)) recognitionBroken = true;
-        if (heard.length) settle(resolve, heard);
-        else settle(reject, new Error(ev.error || 'error'));
-      };
-      r.onend = () => { heard.length ? settle(resolve, heard) : settle(reject, new Error('no-speech')); };
-      if (log) ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'end', 'nomatch']
-        .forEach(t => r.addEventListener(t, () => log(t)));
-      if (log) {
-        r.addEventListener('result', ev => { const l = ev.results[ev.results.length - 1]; log('result: „' + (l && l[0] ? l[0].transcript : '') + '“' + (l && l.isFinal ? ' (fertig)' : '')); });
-        r.addEventListener('error', ev => log('error: ' + ev.error + (ev.message ? ' – ' + ev.message : '')));
+      try { r.start(); }
+      catch (e) {
+        if (log) log('start-Fehler: ' + e.message + ', versuche es mit neuem Objekt');
+        // Altes Objekt hängt noch: verwerfen und mit einem neuen nochmal versuchen
+        try { r.abort(); } catch (x) {}
+        rec = null; active = false;
+        try { getRec().lang = lang; rec.start(); }
+        catch (e2) { settle(reject, new Error('aborted')); }
       }
-      try { r.start(); } catch (e) { if (log) log('start-Fehler: ' + e.message); recognitionBroken = true; settle(reject, e); }
     });
   }
 
