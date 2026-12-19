@@ -19,7 +19,7 @@
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => t.classList.remove('show'), 2200);
+    toast.timer = setTimeout(() => t.classList.remove('show'), Math.max(2200, msg.length * 60));
   }
 
   const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -221,10 +221,11 @@
           <summary>Mehrere Vokabeln auf einmal einfügen</summary>
           <p class="muted">Eine Vokabel pro Zeile, ${lang.name} und Deutsch getrennt durch Tab, „;“ oder „=“. So kann man auch Listen aus Excel einfügen. Fehlt die deutsche Seite, wird die Übersetzung im Netz gesucht.</p>
           <div class="row wrap">
+            <button type="button" class="btn" id="paste">📋 Kopierten Text einfügen</button>
             <label class="btn">📷 Foto einer Seite<input type="file" id="photo" accept="image/*" hidden></label>
             <span class="muted" id="ocr-status"></span>
           </div>
-          <p class="muted small">Tipp für Handschrift: Ins Textfeld tippen, dann auf „Text scannen“ (Symbol mit Rahmen) in der Tastaturleiste. Das iPad erkennt Text direkt mit der Kamera.</p>
+          <p class="muted small">Am schnellsten: In der Fotos-App auf das Text-Symbol tippen, Text markieren, „Kopieren“, dann hier „Kopierten Text einfügen“. Oder ins Textfeld tippen und „Text scannen“ wählen.</p>
           <textarea id="bulk-text" rows="6" placeholder="${sub.lang === 'fr' ? 'le chien = der Hund' : 'dog = der Hund'}"></textarea>
           <button class="btn" id="bulk-add">Einfügen</button>
         </details>
@@ -273,11 +274,13 @@
     view.querySelectorAll('[data-dictate]').forEach(b => b.onclick = async () => {
       const field = b.dataset.dictate;
       if (!Speech.canRecognize()) {
-        toast('Tipp ins Feld und nutze das Mikrofon auf der iPad-Tastatur zum Diktieren.');
+        toast(Speech.explain());
         form[field].focus();
         return;
       }
       b.classList.add('listening');
+      const oldPh = form[field].placeholder;
+      form[field].placeholder = '🎤 Ich höre zu … jetzt sprechen';
       try {
         const heard = await Speech.listen(field === 'de' ? 'de-DE' : lang.speech);
         if (heard.length) {
@@ -285,9 +288,9 @@
           view.querySelector(`[data-translate="${field}"]`).click();
         } else toast('Ich habe nichts verstanden.');
       } catch (e) {
-        toast('Spracheingabe hat nicht geklappt. Nutze das Mikrofon auf der Tastatur.');
+        toast(Speech.explain(e));
         form[field].focus();
-      } finally { b.classList.remove('listening'); }
+      } finally { b.classList.remove('listening'); form[field].placeholder = oldPh; }
     });
 
     view.querySelectorAll('[data-translate]').forEach(b => b.onclick = async () => {
@@ -322,11 +325,40 @@
       renderAgain();
     };
 
+    // Texterkennung schon vorladen, sobald der Bereich geöffnet wird
+    view.querySelector('.bulk').addEventListener('toggle', e => { if (e.target.open) OCR.warmUp(sub.lang); });
+
+    const bulkBox = $('#bulk-text');
+    const appendPairs = text => {
+      const pairs = OCR.toPairs(text);
+      if (!pairs) { toast('Kein Text gefunden.'); return; }
+      bulkBox.value = (bulkBox.value.trim() ? bulkBox.value.trim() + '\n' : '') + pairs;
+      const n = pairs.split('\n').length;
+      $('#ocr-status').textContent = `${n} Zeilen übernommen. Bitte kurz prüfen, dann „Einfügen“.`;
+    };
+    $('#paste').onclick = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text.trim()) { toast('Die Zwischenablage ist leer.'); return; }
+        appendPairs(text);
+      } catch (e) {
+        toast('Bitte ins Textfeld tippen und „Einsetzen“ wählen.');
+        bulkBox.focus();
+      }
+    };
+    // Auch normales Einsetzen ins Textfeld wird gleich in Paare aufgeteilt
+    bulkBox.addEventListener('paste', e => {
+      const text = e.clipboardData && e.clipboardData.getData('text/plain');
+      if (!text || !text.includes('\n')) return;
+      e.preventDefault();
+      appendPairs(text);
+    });
+
     $('#photo').onchange = async e => {
       const file = e.target.files[0];
       if (!file) return;
       const status = $('#ocr-status');
-      status.textContent = 'Lade Texterkennung …';
+      status.textContent = 'Bereite Texterkennung vor … (beim ersten Mal dauert das etwas länger)';
       try {
         const text = await OCR.recognize(file, sub.lang, p => { status.textContent = `Erkenne Text … ${Math.round(p * 100)} %`; });
         const pairs = OCR.toPairs(text);
@@ -706,8 +738,8 @@
           done(false, heard.length ? `Ich habe „${esc(heard[0])}“ verstanden.` : '');
         } catch (e) {
           $('#mic').classList.remove('listening');
-          if (!Speech.canRecognize()) { toast('Spracherkennung nicht verfügbar. Wir vergleichen stattdessen.'); return fallback(); }
-          status.textContent = 'Das hat nicht geklappt. Nochmal versuchen?';
+          if (!Speech.canRecognize()) { toast(Speech.explain(e)); return fallback(); }
+          status.textContent = Speech.explain(e);
         }
       };
     };
@@ -778,7 +810,9 @@
           <input type="number" id="goal" min="5" max="200" step="5" value="${s.dailyGoal}">
         </label>
         <label class="check"><input type="checkbox" id="auto-speak" ${D().settings.autoSpeak ? 'checked' : ''}> Vokabeln automatisch vorlesen</label>
-        <p class="muted">Spracherkennung für den Aussprache-Test: ${Speech.canRecognize() ? 'verfügbar ✅' : 'nicht verfügbar, es wird stattdessen aufgenommen und verglichen'}</p>
+        <p class="muted">Spracherkennung: ${Speech.canRecognize() ? 'verfügbar ✅' : 'nicht verfügbar. ' + esc(Speech.explain())}</p>
+        <button class="btn" id="test-mic">🎤 Spracheingabe testen</button>
+        <p class="muted" id="test-mic-result"></p>
       </section>
       <section class="card">
         <h2>Sicherung</h2>
@@ -795,6 +829,15 @@
         </ul>
       </section>
     `));
+    $('#test-mic').onclick = async () => {
+      const out = $('#test-mic-result');
+      if (!Speech.canRecognize()) { out.textContent = Speech.explain(); return; }
+      out.textContent = 'Sag etwas auf Deutsch …';
+      try {
+        const heard = await Speech.listen('de-DE');
+        out.textContent = heard.length ? `Verstanden: „${heard[0]}“ ✅` : 'Nichts gehört. Nochmal versuchen?';
+      } catch (e) { out.textContent = Speech.explain(e); }
+    };
     $('#goal').onchange = e => { s.dailyGoal = Math.max(1, parseInt(e.target.value, 10) || CONFIG.dailyGoalDefault); Store.save(); toast('Gespeichert'); };
     $('#auto-speak').onchange = e => { D().settings.autoSpeak = e.target.checked; Store.save(); };
     $('#export').onclick = async () => {

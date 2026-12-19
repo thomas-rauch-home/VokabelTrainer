@@ -31,7 +31,21 @@ const Speech = (() => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognitionBroken = false;
 
-  function canRecognize() { return !!Recognition && !recognitionBroken; }
+  function canRecognize() { return !!Recognition && !recognitionBroken && window.isSecureContext; }
+
+  // Verständliche Erklärung, warum die Spracherkennung nicht geht.
+  function explain(err) {
+    if (!window.isSecureContext) return 'Spracheingabe geht nur über https (z. B. GitHub Pages), nicht über http://…';
+    if (!Recognition) return 'Dieser Browser hat keine Spracherkennung. Nutze das Mikrofon auf der Tastatur.';
+    const code = err && err.message;
+    if (code === 'not-allowed') return 'Mikrofon nicht erlaubt. Einstellungen → Apps → Safari → Mikrofon → Erlauben.';
+    if (code === 'service-not-allowed') return 'Spracherkennung ist aus. Einstellungen → Siri → „Siri“ bzw. Diktieren unter Allgemein → Tastatur einschalten.';
+    if (code === 'audio-capture') return 'Kein Mikrofon gefunden oder es wird gerade von einer anderen App genutzt.';
+    if (code === 'timeout') return 'Die Spracherkennung reagiert nicht. Wird die App über https geöffnet? Sonst das Mikrofon auf der Tastatur nutzen.';
+    if (code === 'network') return 'Die Spracherkennung braucht gerade Internet.';
+    if (code === 'no-speech' || code === 'aborted') return 'Ich habe nichts gehört. Nochmal versuchen?';
+    return 'Spracheingabe hat nicht geklappt (' + (code || 'unbekannt') + '). Nutze das Mikrofon auf der Tastatur.';
+  }
 
   // Hört einmal zu und liefert die erkannten Varianten (bis zu 5).
   function listen(lang) {
@@ -44,20 +58,24 @@ const Speech = (() => {
       r.continuous = false;
       let done = false;
       const timer = setTimeout(() => { try { r.stop(); } catch (e) {} }, 6000);
+      // Manche iPads melden gar nichts zurück. Dann nach 9 Sekunden mit Fehler abbrechen statt ewig zu warten.
+      const guard = setTimeout(() => { if (!done) { done = true; try { r.abort(); } catch (e) {} reject(new Error('timeout')); } }, 9000);
+      const finish = () => { clearTimeout(timer); clearTimeout(guard); };
       r.onresult = ev => {
+        if (done) return;
         done = true;
-        clearTimeout(timer);
+        finish();
         const alts = [];
         for (const res of ev.results) for (const alt of res) alts.push(alt.transcript);
         resolve(alts);
       };
       r.onerror = ev => {
-        clearTimeout(timer);
+        finish();
         if (['service-not-allowed', 'not-allowed', 'audio-capture'].includes(ev.error)) recognitionBroken = true;
-        if (!done) reject(new Error(ev.error || 'error'));
+        if (!done) { done = true; reject(new Error(ev.error || 'error')); }
       };
-      r.onend = () => { clearTimeout(timer); if (!done) resolve([]); };
-      try { r.start(); } catch (e) { recognitionBroken = true; reject(e); }
+      r.onend = () => { finish(); if (!done) { done = true; resolve([]); } };
+      try { r.start(); } catch (e) { done = true; finish(); recognitionBroken = true; reject(e); }
     });
   }
 
@@ -78,5 +96,5 @@ const Speech = (() => {
 
   function canRecord() { return !!(navigator.mediaDevices && window.MediaRecorder); }
 
-  return { speak, listen, canRecognize, record, canRecord };
+  return { speak, listen, canRecognize, record, canRecord, explain };
 })();
