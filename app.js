@@ -274,8 +274,10 @@
     view.querySelectorAll('[data-dictate]').forEach(b => b.onclick = async () => {
       const field = b.dataset.dictate;
       if (!Speech.canRecognize()) {
-        toast(Speech.explain());
         form[field].focus();
+        toast(field === 'de'
+          ? 'Jetzt auf 🎤 der Tastatur tippen und sprechen.'
+          : `Jetzt auf 🎤 der Tastatur tippen und sprechen. Vorher mit 🌐 die ${lang.name === 'Englisch' ? 'englische' : 'französische'} Tastatur wählen, sonst versteht das iPad Deutsch.`);
         return;
       }
       b.classList.add('listening');
@@ -313,6 +315,12 @@
         sugBox.innerHTML = '<span class="muted">Keine Verbindung zum Übersetzungsdienst. Bitte selbst eintragen.</span>';
       }
     });
+
+    // Nach dem Eintippen oder Diktieren automatisch Vorschläge für das andere Feld suchen
+    ['foreign', 'de'].forEach(field => form[field].addEventListener('change', () => {
+      const other = field === 'de' ? 'foreign' : 'de';
+      if (form[field].value.trim() && !form[other].value.trim()) view.querySelector(`[data-translate="${field}"]`).click();
+    }));
 
     form.onsubmit = ev => {
       ev.preventDefault();
@@ -796,7 +804,45 @@
       $('#no').onclick = () => done(false);
     };
 
-    Speech.canRecognize() ? tryRecognition() : fallback();
+    // Standard: Diktieren über das Mikrofon der iPad-Tastatur, danach wird der Text verglichen.
+    const dictation = () => {
+      area.innerHTML = '';
+      area.append(h(`
+        <div class="center">
+          <p>Tippe ins Feld, dann auf <b>🎤</b> der Tastatur, und sprich das Wort auf ${lang.name}.<br>
+          <span class="muted small">Vorher einmal mit 🌐 die ${lang.name === 'Englisch' ? 'englische' : 'französische'} Tastatur wählen.</span></p>
+          <form id="dict-form" class="input-row" autocomplete="off">
+            <input id="dict-input" lang="${lang.speech}" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="🎤 hier hinein sprechen">
+            <button class="btn primary" type="submit">Prüfen</button>
+          </form>
+          <p class="muted" id="dict-status"></p>
+          <button class="btn link" id="hear">Erst anhören 🔊</button>
+          <button class="btn link" id="rec-instead">Lieber aufnehmen und vergleichen</button>
+          <button class="btn link" id="skip">Weiß ich nicht</button>
+        </div>`));
+      const input = $('#dict-input');
+      input.focus();
+      $('#hear').onclick = () => Speech.speak(word.foreign, lang.speech);
+      $('#skip').onclick = () => done(false);
+      $('#rec-instead').onclick = fallback;
+      let attempts = 0;
+      $('#dict-form').onsubmit = ev => {
+        ev.preventDefault();
+        const said = input.value.trim();
+        if (!said) return;
+        attempts++;
+        if (compare(said, word.foreign) !== 'wrong') return done(true, `Das iPad hat „${esc(said)}“ verstanden. Toll ausgesprochen!`);
+        if (attempts < 3) {
+          $('#dict-status').textContent = `Verstanden wurde „${said}“. Versuch es nochmal! (${attempts}/3)`;
+          input.value = '';
+          input.focus();
+          return;
+        }
+        done(false, `Verstanden wurde „${esc(said)}“.`);
+      };
+    };
+
+    Speech.canRecognize() ? tryRecognition() : dictation();
   }
 
   // ---------- Einstellungen ----------
@@ -810,7 +856,8 @@
           <input type="number" id="goal" min="5" max="200" step="5" value="${s.dailyGoal}">
         </label>
         <label class="check"><input type="checkbox" id="auto-speak" ${D().settings.autoSpeak ? 'checked' : ''}> Vokabeln automatisch vorlesen</label>
-        <p class="muted">Spracherkennung: ${Speech.canRecognize() ? 'verfügbar ✅' : 'nicht verfügbar. ' + esc(Speech.explain())}</p>
+        <label class="check"><input type="checkbox" id="use-webspeech" ${D().settings.useWebSpeech ? 'checked' : ''}> Safari-Spracherkennung nutzen (experimentell)</label>
+        <p class="muted small">Aus: Gesprochen wird über das 🎤 der iPad-Tastatur, das klappt immer. An: Die App hört selbst zu. Das funktioniert auf manchen iPads nur beim ersten Mal.</p>
         <button class="btn" id="test-mic">🎤 Spracheingabe testen</button>
         <p class="muted" id="test-mic-result"></p>
       </section>
@@ -832,18 +879,19 @@
     `));
     $('#test-mic').onclick = async () => {
       const out = $('#test-mic-result');
-      if (!Speech.canRecognize()) { out.textContent = Speech.explain(); return; }
+      if (!Speech.canRecognize(true)) { out.textContent = Speech.explain(new Error('unsupported')); return; }
       const t0 = Date.now();
       const lines = ['Sag etwas auf Deutsch …'];
       const show = () => { out.innerHTML = lines.map(esc).join('<br>'); };
       const log = msg => { lines.push(((Date.now() - t0) / 1000).toFixed(1) + ' s: ' + msg); show(); };
       log('Modus: ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'Home-Bildschirm-App' : 'Safari-Tab'));
       try {
-        const heard = await Speech.listen('de-DE', log);
+        const heard = await Speech.listen('de-DE', log, true);
         lines.push(`Verstanden: „${heard[0]}“ ✅`);
       } catch (e) { lines.push('❌ ' + Speech.explain(e)); }
       show();
     };
+    $('#use-webspeech').onchange = e => { D().settings.useWebSpeech = e.target.checked; Store.save(); };
     $('#goal').onchange = e => { s.dailyGoal = Math.max(1, parseInt(e.target.value, 10) || CONFIG.dailyGoalDefault); Store.save(); toast('Gespeichert'); };
     $('#auto-speak').onchange = e => { D().settings.autoSpeak = e.target.checked; Store.save(); };
     $('#export').onclick = async () => {

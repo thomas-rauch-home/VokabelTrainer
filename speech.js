@@ -31,13 +31,19 @@ const Speech = (() => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognitionBroken = false;
 
-  function canRecognize() { return !!Recognition && !recognitionBroken && window.isSecureContext; }
+  // Die Safari-Spracherkennung ist auf manchen iPads unzuverlässig (hört nur beim ersten Mal zu).
+  // Deshalb ist sie standardmäßig aus und wird in den Einstellungen eingeschaltet.
+  const enabled = () => !!(Store.data.settings && Store.data.settings.useWebSpeech);
+  function canRecognize(ignoreSetting) {
+    return !!Recognition && !recognitionBroken && window.isSecureContext && (ignoreSetting || enabled());
+  }
 
   // Verständliche Erklärung, warum die Spracherkennung nicht geht.
   function explain(err) {
     if (!window.isSecureContext) return 'Spracheingabe geht nur über https (z. B. GitHub Pages), nicht über http://…';
     if (!Recognition) return 'Dieser Browser hat keine Spracherkennung. Nutze das Mikrofon auf der Tastatur.';
     const code = err && err.message;
+    if (!err && !enabled()) return 'Safari-Spracherkennung ist in den Einstellungen aus. Nutze das 🎤 auf der Tastatur.';
     if (code === 'not-allowed') return 'Mikrofon nicht erlaubt. Einstellungen → Apps → Safari → Mikrofon → Erlauben.';
     if (code === 'service-not-allowed') return 'Spracherkennung ist aus. Einstellungen → Siri → „Siri“ bzw. Diktieren unter Allgemein → Tastatur einschalten.';
     if (code === 'audio-capture') return 'Kein Mikrofon gefunden oder es wird gerade von einer anderen App genutzt.';
@@ -87,8 +93,8 @@ const Speech = (() => {
   }
 
   // Hört einmal zu und liefert die erkannten Varianten.
-  async function listen(lang, log) {
-    if (!canRecognize()) throw new Error('unsupported');
+  async function listen(lang, log, ignoreSetting) {
+    if (!canRecognize(ignoreSetting)) throw new Error('unsupported');
     if (synth) synth.cancel(); // laufende Sprachausgabe stört das Mikrofon
     const r = getRec();
     currentLog = log || null;

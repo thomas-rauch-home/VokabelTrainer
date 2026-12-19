@@ -7,7 +7,7 @@ const Store = (() => {
     subjects: [],   // {id, name, lang, lessons: [{id, name}]}
     words: [],      // {id, subjectId, lessonId, de, foreign, created, lastAsked, asked, history: [bool], box}
     stats: { stars: 0, streak: 0, lastDay: null, today: { date: null, correct: 0 }, dailyGoal: CONFIG.dailyGoalDefault },
-    settings: { autoSpeak: true },
+    settings: { autoSpeak: true, useWebSpeech: false },
   });
 
   let data = load();
@@ -16,7 +16,9 @@ const Store = (() => {
     try {
       const raw = localStorage.getItem(KEY);
       if (!raw) return empty();
-      return Object.assign(empty(), JSON.parse(raw));
+      const d = Object.assign(empty(), JSON.parse(raw));
+      d.settings = Object.assign(empty().settings, d.settings);
+      return d;
     } catch (e) {
       console.error('Laden fehlgeschlagen', e);
       return empty();
